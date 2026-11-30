@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace SportBook.Core.Entities;
 
-public partial class EstadoReserva
+public partial class EstadoReserva : BaseEntity
 {
     public long IdEstado { get; set; }
 

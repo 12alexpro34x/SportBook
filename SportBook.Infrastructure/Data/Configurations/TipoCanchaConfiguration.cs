@@ -13,6 +13,7 @@ namespace SportBook.Infrastructure.Data.Configurations
     {
         public void Configure(EntityTypeBuilder<TipoCancha> entity)
         {
+            entity.Ignore(e => e.Id);
             entity.HasKey(e => e.IdTipoCancha).HasName("PRIMARY");
 
             entity.ToTable("tipo_cancha");

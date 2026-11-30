@@ -1,26 +1,25 @@
-﻿
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SportBook.Api.Response;
 using SportBook.Core.DTOs;
-using SportBook.Core.Interfaces;
-using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
+using SportBook.Services.Interfaces;
 
 namespace SportBook.Api.Controllers
 {
     [ApiController]
     [Route("api/disponibilidad")]
+    [AllowAnonymous]
     public class DisponibilidadController : ControllerBase
     {
-        private readonly IReservaRepository _reservaRepository;
+        private readonly IReservaService _reservaService;
+
         private readonly ILogger<DisponibilidadController> _logger;
 
         public DisponibilidadController(
-            IReservaRepository reservaRepository,
+            IReservaService reservaService,
             ILogger<DisponibilidadController> logger)
         {
-            _reservaRepository = reservaRepository;
+            _reservaService = reservaService;
             _logger = logger;
         }
 
@@ -38,20 +37,19 @@ namespace SportBook.Api.Controllers
             try
             {
                 var resultado =
-                    await _reservaRepository.GetDisponibilidadAsync(fecha);
+                    await _reservaService.GetDisponibilidadAsync(fecha);
 
                 return Ok(
-                    new ApiResponse<IEnumerable<DisponibilidadDto>>(resultado));
+                    new ApiResponse<IEnumerable<DisponibilidadDto>>(
+                        resultado));
             }
             catch (Exception ex)
             {
                 _logger.LogError(
-                    ex, "Error al consultar la disponibilidad.");
+                    ex,
+                    "Error al consultar la disponibilidad.");
 
-                return StatusCode(
-                    500,
-                    new ApiResponse<string>(
-                        "No se pudo consultar la disponibilidad."));
+                throw;
             }
         }
     }

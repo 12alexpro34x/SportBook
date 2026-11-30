@@ -13,6 +13,7 @@ namespace SportBook.Infrastructure.Data.Configurations
     {
         public void Configure(EntityTypeBuilder<Rol> entity)
         {
+            entity.Ignore(e => e.Id);
             entity.HasKey(e => e.IdRol).HasName("PRIMARY");
 
             entity.ToTable("rol");

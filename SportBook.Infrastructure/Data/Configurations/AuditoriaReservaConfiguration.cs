@@ -1,5 +1,4 @@
-﻿
-using Microsoft.EntityFrameworkCore;
+﻿    using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using SportBook.Core.Entities;
 using System;
@@ -13,6 +12,7 @@ namespace SportBook.Infrastructure.Data.Configurations
     {
         public void Configure(EntityTypeBuilder<AuditoriaReserva> entity)
         {
+            entity.Ignore(e => e.Id);
             entity.HasKey(e => e.IdAuditoria).HasName("PRIMARY");
 
             entity.ToTable("auditoria_reserva");

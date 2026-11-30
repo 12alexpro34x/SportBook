@@ -1,63 +1,77 @@
-﻿
-using SportBook.Core.Entities;
+﻿using SportBook.Core.Entities;
+using SportBook.Core.Exceptions;
 using SportBook.Core.Interfaces;
 using SportBook.Services.Interfaces;
-using System;
-using System.Collections.Generic;
-using System.Text;
+using System.Net;
 
 namespace SportBook.Services.Services
 {
     public class CanchaService : ICanchaService
     {
-        public readonly IBaseRepository<Cancha> _canchaRepository;
-        public readonly ICanchaRepository _repository;
+        public readonly IUnitOfWork _unitOfWork;
 
-        public CanchaService(
-            IBaseRepository<Cancha> canchaRepository,
-            ICanchaRepository repository)
+        public CanchaService(IUnitOfWork unitOfWork)
         {
-            _canchaRepository = canchaRepository;
-            _repository = repository;
+            _unitOfWork = unitOfWork;
         }
 
         public async Task<IEnumerable<Cancha>> GetAllCanchasAsync()
         {
-            return await _repository.GetAllCanchasAsync();
+            var canchas = await _unitOfWork.CanchaRepository.GetAll();
+
+            return canchas
+                .Where(x => x.Activa == true)
+                .OrderBy(x => x.Nombre);
         }
 
         public async Task<Cancha?> GetCanchaByIdAsync(long id)
         {
-            return await _repository.GetCanchaByIdAsync(id);
+            return await _unitOfWork.CanchaRepository.GetById(id);
         }
 
         public async Task<bool> InsertCancha(Cancha cancha)
         {
-            if (!await _repository.TipoCanchaExisteAsync(
-                cancha.IdTipoCancha))
+            var tipo = await _unitOfWork.TipoCanchaRepository
+                .GetById(cancha.IdTipoCancha);
+
+            if (tipo == null)
             {
-                return false;
+                throw new BusinessException(
+                    "El tipo de cancha no existe.",
+                    HttpStatusCode.BadRequest);
             }
 
-            await _canchaRepository.Add(cancha);
+            await _unitOfWork.CanchaRepository.Add(cancha);
+
+            await _unitOfWork.SaveChangesAsync();
+
             return true;
         }
 
         public async Task<bool> UpdateCancha(Cancha cancha)
         {
-            if (!await _repository.TipoCanchaExisteAsync(
-                cancha.IdTipoCancha))
+            var tipo = await _unitOfWork.TipoCanchaRepository
+                .GetById(cancha.IdTipoCancha);
+
+            if (tipo == null)
             {
-                return false;
+                throw new BusinessException(
+                    "El tipo de cancha no existe.",
+                    HttpStatusCode.BadRequest);
             }
 
-            await _canchaRepository.Update(cancha);
+            _unitOfWork.CanchaRepository.Update(cancha);
+
+            await _unitOfWork.SaveChangesAsync();
+
             return true;
         }
 
         public async Task DeleteCancha(long id)
         {
-            await _canchaRepository.Delete(id);
+            await _unitOfWork.CanchaRepository.Delete(id);
+
+            await _unitOfWork.SaveChangesAsync();
         }
     }
 }

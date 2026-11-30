@@ -13,6 +13,7 @@ namespace SportBook.Infrastructure.Data.Configurations
     {
         public void Configure(EntityTypeBuilder<EstadoReserva> entity)
         {
+            entity.Ignore(e => e.Id);
             entity.HasKey(e => e.IdEstado).HasName("PRIMARY");
 
             entity.ToTable("estado_reserva");

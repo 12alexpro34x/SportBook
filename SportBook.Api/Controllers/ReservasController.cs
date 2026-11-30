@@ -4,11 +4,15 @@ using Microsoft.AspNetCore.Mvc;
 using SportBook.Api.Response;
 using SportBook.Core.DTOs;
 using SportBook.Core.Entities;
+using SportBook.Core.Exceptions;
+using SportBook.Core.QueryFilters;
 using SportBook.Services.Interfaces;
 using SportBook.Services.Validators;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Threading.Tasks;
 
 namespace SportBook.Api.Controllers
 {
@@ -18,90 +22,102 @@ namespace SportBook.Api.Controllers
     {
         private readonly IReservaService _reservaService;
         private readonly IMapper _mapper;
+
         private readonly CrearReservaDtoValidator _crearValidator;
+
+        private readonly ActualizarEstadoReservaDtoValidator _estadoValidator;
+
+        private readonly ILogger<ReservasController> _logger;
 
         public ReservasController(
             IMapper mapper,
             IReservaService reservaService,
-            CrearReservaDtoValidator crearValidator)
+            CrearReservaDtoValidator crearValidator,
+            ActualizarEstadoReservaDtoValidator estadoValidator,
+            ILogger<ReservasController> logger)
         {
             _reservaService = reservaService;
             _mapper = mapper;
             _crearValidator = crearValidator;
+            _estadoValidator = estadoValidator;
+            _logger = logger;
         }
 
-        #region Sin DTOs
+        #region DTO - AutoMapper
 
-        //[HttpGet]
-        //public async Task<ActionResult> GetReservas()
-        //{
-        //    var reservas = await _reservaService.GetAllReservasAsync();
-        //    return Ok(reservas);
-        //}
-
-        //[HttpGet("{id}")]
-        //public async Task<ActionResult> GetReservaById(long id)
-        //{
-        //    var reserva = await _reservaService.GetReservaByIdAsync(id);
-        //    return Ok(reserva);
-        //}
-
-        #endregion
-
-        #region Con DTOs
-
-        //[HttpGet("dto")]
-        //public async Task<IActionResult> GetReservasDto()
-        //{
-        //    var reservas = await _reservaService.GetAllReservasAsync();
-        //    var reservaDto = _mapper.Map<IEnumerable<ReservaDto>>(reservas);
-        //    return Ok(reservaDto);
-        //}
-
-        //[HttpGet("dto/{id}")]
-        //public async Task<IActionResult> GetReservaByIdDto(long id)
-        //{
-        //    var reserva = await _reservaService.GetReservaByIdAsync(id);
-        //    var reservaDto = _mapper.Map<ReservaDto>(reserva);
-        //    return Ok(reservaDto);
-        //}
-
-        #endregion
-
-        #region Dto-AutoMapper
-
-        // CONSULTAR TODAS LAS RESERVAS
+        // CONSULTAR TODAS LAS RESERVAS CON FILTROS
         [HttpGet("dto/mapper")]
-        public async Task<IActionResult> GetReservasDtoMapper()
+        public async Task<IActionResult> GetReservasDtoMapper(
+            [FromQuery] ReservaQueryFilter? filters)
         {
-            var reservas = await _reservaService.GetAllReservasAsync();
+            try
+            {
+                var reservas =
+                    await _reservaService.GetAllReservasAsync(filters);
 
-            var reservaDto =
-                _mapper.Map<IEnumerable<ReservaDto>>(reservas);
+                var reservaDto =
+                    _mapper.Map<IEnumerable<ReservaDto>>(reservas);
 
-            var response =
-                new ApiResponse<IEnumerable<ReservaDto>>(reservaDto);
+                var response =
+                    new ApiResponse<IEnumerable<ReservaDto>>(reservaDto);
 
-            return Ok(response);
+                return Ok(response);
+            }
+            catch (BusinessException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error al consultar las reservas.");
+
+                throw new Exception(
+                    "Error inesperado al consultar las reservas.", ex);
+            }
         }
 
         // CONSULTAR RESERVA POR ID
-        [HttpGet("dto/mapper/{id}")]
+        [HttpGet("dto/mapper/{id:long}")]
         public async Task<IActionResult> GetReservaByIdDtoMapper(long id)
         {
             if (id <= 0)
-                return BadRequest("El ID debe ser mayor que cero.");
+            {
+                throw new BusinessException(
+                    "El ID debe ser mayor que cero.",
+                    HttpStatusCode.BadRequest);
+            }
 
-            var reserva = await _reservaService.GetReservaByIdAsync(id);
+            try
+            {
+                var reserva =
+                    await _reservaService.GetReservaByIdAsync(id);
 
-            if (reserva == null)
-                return NotFound("Reserva no encontrada.");
+                if (reserva == null)
+                {
+                    throw new BusinessException(
+                        "Reserva no encontrada.",
+                        HttpStatusCode.NotFound);
+                }
 
-            var reservaDto = _mapper.Map<ReservaDto>(reserva);
+                var reservaDto =
+                    _mapper.Map<ReservaDto>(reserva);
 
-            var response = new ApiResponse<ReservaDto>(reservaDto);
+                return Ok(
+                    new ApiResponse<ReservaDto>(reservaDto));
+            }
+            catch (BusinessException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error al consultar la reserva {Id}.", id);
 
-            return Ok(response);
+                throw new Exception(
+                    "Error inesperado al consultar la reserva.", ex);
+            }
         }
 
         // REGISTRAR RESERVA
@@ -115,31 +131,31 @@ namespace SportBook.Api.Controllers
 
             if (!validationResult.IsValid)
             {
-                return BadRequest(new
-                {
-                    message = "Error de validación",
-                    errors = validationResult.Errors.Select(e => new
+                throw new BusinessException(
+                    message: "Error de validación",
+                    statusCode: HttpStatusCode.BadRequest,
+                    details: validationResult.Errors.Select(e => new
                     {
                         field = e.PropertyName,
                         error = e.ErrorMessage
-                    })
-                });
+                    }));
             }
 
-            // El usuario se indica directamente desde el DTO
             if (reservaDto.IdUsuario <= 0)
             {
-                return BadRequest(
-                    new ApiResponse<string>(
-                        "Debes indicar un usuario válido."));
+                throw new BusinessException(
+                    "Debes indicar un usuario válido.",
+                    HttpStatusCode.BadRequest);
             }
 
             // En la base de datos actual, 2 corresponde a CONFIRMADA.
+            // Verificar que este valor siga siendo correcto en MySQL.
             reservaDto.IdEstado = 2;
 
             try
             {
-                var reserva = _mapper.Map<Reserva>(reservaDto);
+                var reserva =
+                    _mapper.Map<Reserva>(reservaDto);
 
                 reserva.Codigo =
                     Guid.NewGuid().ToString("N")[..20];
@@ -150,106 +166,76 @@ namespace SportBook.Api.Controllers
                 switch (resultado)
                 {
                     case "USER_INVALID":
-                        return BadRequest(
-                            new ApiResponse<string>(
-                                "El usuario no existe o está inactivo."));
+                        throw new BusinessException(
+                            "El usuario no existe o está inactivo.",
+                            HttpStatusCode.BadRequest);
 
                     case "COURT_INVALID":
                     case "COURT_NOT_FOUND":
-                        return BadRequest(
-                            new ApiResponse<string>(
-                                "La cancha no existe o está inactiva."));
+                        throw new BusinessException(
+                            "La cancha no existe o está inactiva.",
+                            HttpStatusCode.BadRequest);
 
                     case "SCHEDULE_INVALID":
-                        return BadRequest(
-                            new ApiResponse<string>(
-                                "El horario no existe o está inactivo."));
+                        throw new BusinessException(
+                            "El horario no existe o está inactivo.",
+                            HttpStatusCode.BadRequest);
 
                     case "STATE_INVALID":
-                        return BadRequest(
-                            new ApiResponse<string>(
-                                "El estado de reserva no existe."));
+                        throw new BusinessException(
+                            "El estado de reserva no existe.",
+                            HttpStatusCode.BadRequest);
 
                     case "CAPACITY_EXCEEDED":
-                        return BadRequest(
-                            new ApiResponse<string>(
-                                "La cantidad de jugadores supera la capacidad de la cancha."));
+                        throw new BusinessException(
+                            "La cantidad de jugadores supera la capacidad de la cancha.",
+                            HttpStatusCode.BadRequest);
 
                     case "SLOT_OCCUPIED":
-                        return Conflict(
-                            new ApiResponse<string>(
-                                "La cancha ya está reservada para ese día y horario."));
+                        throw new BusinessException(
+                            "La cancha ya está reservada para ese día y horario.",
+                            HttpStatusCode.Conflict);
 
                     case "OK":
-
                         var resultDto =
                             _mapper.Map<ReservaDto>(reserva);
 
                         return CreatedAtAction(
                             nameof(GetReservaByIdDtoMapper),
                             new { id = reserva.IdReserva },
-                            resultDto);
+                            new ApiResponse<ReservaDto>(resultDto));
 
                     default:
-                        return StatusCode(500,
-                            new ApiResponse<string>(
-                                "No se pudo registrar la reserva."));
+                        throw new Exception(
+                            "No se pudo registrar la reserva.");
                 }
+            }
+            catch (BusinessException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
-                return StatusCode(500,
-                    new
-                    {
-                        message = "Error al registrar la reserva",
-                        error = ex.Message
-                    });
+                _logger.LogError(ex,
+                    "Error al registrar la reserva.");
+
+                throw new Exception(
+                    "Error inesperado al registrar la reserva.", ex);
             }
         }
 
         // ACTUALIZAR RESERVA
-        [HttpPut("dto/mapper/{id}")]
+        [HttpPut("dto/mapper/{id:long}")]
         public async Task<IActionResult> UpdateReservaDtoMapper(
             long id,
             [FromBody] ReservaDto reservaDto)
         {
-            if (id != reservaDto.IdReserva)
-                return BadRequest("El ID de la reserva no coincide.");
-
-            var reserva =
-                await _reservaService.GetReservaByIdAsync(id);
-
-            if (reserva == null)
-                return NotFound("Reserva no encontrada.");
-
-            try
+            if (id <= 0 || id != reservaDto.IdReserva)
             {
-                _mapper.Map(reservaDto, reserva);
-
-                await _reservaService.UpdateReserva(reserva);
-
-                var resultDto =
-                    _mapper.Map<ReservaDto>(reserva);
-
-                return Ok(resultDto);
+                throw new BusinessException(
+                    "El ID de la reserva no coincide.",
+                    HttpStatusCode.BadRequest);
             }
-            catch (Exception ex)
-            {
-                return StatusCode(500,
-                    new
-                    {
-                        message = "Error al actualizar la reserva",
-                        error = ex.Message
-                    });
-            }
-        }
-
-        // CANCELAR RESERVA
-        [HttpPatch("dto/mapper/{id}/cancelar")]
-        public async Task<IActionResult> CancelarReservaDtoMapper(long id)
-        {
-            if (id <= 0)
-                return BadRequest("El ID debe ser mayor que cero.");
 
             try
             {
@@ -257,56 +243,112 @@ namespace SportBook.Api.Controllers
                     await _reservaService.GetReservaByIdAsync(id);
 
                 if (reserva == null)
-                    return NotFound("Reserva no encontrada.");
+                {
+                    throw new BusinessException(
+                        "Reserva no encontrada.",
+                        HttpStatusCode.NotFound);
+                }
 
+                _mapper.Map(reservaDto, reserva);
+
+                reserva.IdReserva = id;
+
+                await _reservaService.UpdateReserva(reserva);
+
+                var resultDto =
+                    _mapper.Map<ReservaDto>(reserva);
+
+                return Ok(
+                    new ApiResponse<ReservaDto>(resultDto));
+            }
+            catch (BusinessException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error al actualizar la reserva {Id}.", id);
+
+                throw new Exception(
+                    "Error inesperado al actualizar la reserva.", ex);
+            }
+        }
+
+        // CANCELAR RESERVA
+        [HttpPatch("dto/mapper/{id:long}/cancelar")]
+        public async Task<IActionResult> CancelarReservaDtoMapper(long id)
+        {
+            if (id <= 0)
+            {
+                throw new BusinessException(
+                    "El ID debe ser mayor que cero.",
+                    HttpStatusCode.BadRequest);
+            }
+
+            try
+            {
                 var resultado =
                     await _reservaService.CancelarReservaAsync(id);
 
                 switch (resultado)
                 {
                     case "NOT_FOUND":
-                        return NotFound("Reserva no encontrada.");
+                        throw new BusinessException(
+                            "Reserva no encontrada.",
+                            HttpStatusCode.NotFound);
 
                     case "CANCEL_STATE_NOT_FOUND":
                     case "STATE_NOT_FOUND":
-                        return BadRequest(
-                            "No existe el estado de cancelación.");
+                        throw new BusinessException(
+                            "No existe el estado de cancelación.",
+                            HttpStatusCode.BadRequest);
 
                     case "ALREADY_CANCELLED":
-                        return Conflict(
-                            "La reserva ya está cancelada.");
+                        throw new BusinessException(
+                            "La reserva ya está cancelada.",
+                            HttpStatusCode.Conflict);
 
                     case "CANNOT_CANCEL_COMPLETED":
-                        return Conflict(
-                            "No se puede cancelar una reserva completada.");
+                        throw new BusinessException(
+                            "No se puede cancelar una reserva completada.",
+                            HttpStatusCode.Conflict);
 
                     case "OK":
                         return Ok(
-                            "Reserva cancelada correctamente.");
+                            new ApiResponse<string>(
+                                "Reserva cancelada correctamente."));
 
                     default:
-                        return StatusCode(500,
+                        throw new Exception(
                             "No se pudo cancelar la reserva.");
                 }
             }
+            catch (BusinessException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
-                return StatusCode(500,
-                    new
-                    {
-                        message = "Error al cancelar la reserva",
-                        error = ex.Message
-                    });
+                _logger.LogError(ex,
+                    "Error al cancelar la reserva {Id}.", id);
+
+                throw new Exception(
+                    "Error inesperado al cancelar la reserva.", ex);
             }
         }
 
         // CONSULTAR RESERVAS POR USUARIO
-        [HttpGet("dto/mapper/mias/{idUsuario}")]
+        [HttpGet("dto/mapper/mias/{idUsuario:long}")]
         public async Task<IActionResult> GetMisReservasDtoMapper(
             long idUsuario)
         {
             if (idUsuario <= 0)
-                return BadRequest("El ID del usuario no es válido.");
+            {
+                throw new BusinessException(
+                    "El ID del usuario no es válido.",
+                    HttpStatusCode.BadRequest);
+            }
 
             try
             {
@@ -322,66 +364,100 @@ namespace SportBook.Api.Controllers
 
                 return Ok(response);
             }
+            catch (BusinessException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
-                return StatusCode(500,
-                    new
-                    {
-                        message = "Error al consultar las reservas",
-                        error = ex.Message
-                    });
+                _logger.LogError(ex,
+                    "Error al consultar reservas del usuario {Id}.",
+                    idUsuario);
+
+                throw new Exception(
+                    "Error inesperado al consultar las reservas.", ex);
             }
         }
 
         // ACTUALIZAR ESTADO DE RESERVA
-        [HttpPatch("dto/mapper/{id}/estado")]
+        [HttpPatch("dto/mapper/{id:long}/estado")]
         public async Task<IActionResult> ActualizarEstadoReservaDtoMapper(
             long id,
             [FromBody] ActualizarEstadoReservaDto dto)
         {
-            if (id <= 0 || dto.IdEstado <= 0)
-                return BadRequest("Los identificadores no son válidos.");
+            if (id <= 0)
+            {
+                throw new BusinessException(
+                    "El ID debe ser mayor que cero.",
+                    HttpStatusCode.BadRequest);
+            }
+
+            // Validar el DTO
+            var validationResult =
+                await _estadoValidator.ValidateAsync(dto);
+
+            if (!validationResult.IsValid)
+            {
+                throw new BusinessException(
+                    message: "Error de validación",
+                    statusCode: HttpStatusCode.BadRequest,
+                    details: validationResult.Errors.Select(e => new
+                    {
+                        field = e.PropertyName,
+                        error = e.ErrorMessage
+                    }));
+            }
 
             try
             {
                 var resultado =
                     await _reservaService.ActualizarEstadoReservaAsync(
-                        id, dto.IdEstado);
+                        id,
+                        dto.IdEstado);
 
                 switch (resultado)
                 {
                     case "NOT_FOUND":
-                        return NotFound("Reserva no encontrada.");
+                        throw new BusinessException(
+                            "Reserva no encontrada.",
+                            HttpStatusCode.NotFound);
 
                     case "STATE_NOT_FOUND":
-                        return BadRequest(
-                            "El estado indicado no existe.");
+                        throw new BusinessException(
+                            "El estado indicado no existe.",
+                            HttpStatusCode.BadRequest);
 
                     case "ALREADY_IN_STATE":
-                        return Conflict(
-                            "La reserva ya tiene ese estado.");
+                        throw new BusinessException(
+                            "La reserva ya tiene ese estado.",
+                            HttpStatusCode.Conflict);
 
                     case "INVALID_TRANSITION":
-                        return Conflict(
-                            "La transición de estado no está permitida.");
+                        throw new BusinessException(
+                            "La transición de estado no está permitida.",
+                            HttpStatusCode.Conflict);
 
                     case "OK":
                         return Ok(
-                            "Estado de reserva actualizado.");
+                            new ApiResponse<string>(
+                                "Estado de reserva actualizado."));
 
                     default:
-                        return StatusCode(500,
+                        throw new Exception(
                             "No se pudo actualizar el estado.");
                 }
             }
+            catch (BusinessException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
-                return StatusCode(500,
-                    new
-                    {
-                        message = "Error al cambiar el estado",
-                        error = ex.Message
-                    });
+                _logger.LogError(ex,
+                    "Error al cambiar el estado de la reserva {Id}.", id);
+
+                throw new Exception(
+                    "Error inesperado al cambiar el estado.", ex);
             }
         }
 

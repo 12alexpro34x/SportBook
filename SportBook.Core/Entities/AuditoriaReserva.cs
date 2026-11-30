@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace SportBook.Core.Entities;
 
-public partial class AuditoriaReserva
+public partial class AuditoriaReserva : BaseEntity
 {
     public long IdAuditoria { get; set; }
 

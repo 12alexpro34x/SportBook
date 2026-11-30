@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace SportBook.Core.Entities;
 
-public partial class Horario
+public partial class Horario : BaseEntity
 {
     public long IdHorario { get; set; }
 

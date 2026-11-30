@@ -1,125 +1,381 @@
 ﻿using SportBook.Core.DTOs;
 using SportBook.Core.Entities;
+using SportBook.Core.Exceptions;
 using SportBook.Core.Interfaces;
+using SportBook.Core.QueryFilters;
 using SportBook.Services.Interfaces;
-using System;
-using System.Collections.Generic;
-using System.Text;
+using System.Net;
 
 namespace SportBook.Services.Services
 {
     public class ReservaService : IReservaService
     {
-        public readonly IBaseRepository<Reserva> _baseRepository;
-        public readonly IReservaRepository _reservaRepository;
+        public readonly IUnitOfWork _unitOfWork;
 
-        public ReservaService(
-            IBaseRepository<Reserva> baseRepository,
-            IReservaRepository reservaRepository)
+        public ReservaService(IUnitOfWork unitOfWork)
         {
-            _baseRepository = baseRepository;
-            _reservaRepository = reservaRepository;
+            _unitOfWork = unitOfWork;
         }
 
-        public async Task<IEnumerable<Reserva>> GetAllReservasAsync()
+        public async Task<IEnumerable<Reserva>> GetAllReservasAsync(
+            ReservaQueryFilter? filters = null)
         {
-            return await _baseRepository.GetAll();
+            var reservas =
+                await _unitOfWork.ReservaRepository.GetAll();
+
+            if (filters == null)
+                return reservas;
+
+            if (filters.IdUsuario.HasValue)
+            {
+                reservas = reservas.Where(x =>
+                    x.IdUsuario == filters.IdUsuario.Value);
+            }
+
+            if (filters.IdCancha.HasValue)
+            {
+                reservas = reservas.Where(x =>
+                    x.IdCancha == filters.IdCancha.Value);
+            }
+
+            if (filters.IdEstado.HasValue)
+            {
+                reservas = reservas.Where(x =>
+                    x.IdEstado == filters.IdEstado.Value);
+            }
+
+            if (filters.Fecha.HasValue)
+            {
+                reservas = reservas.Where(x =>
+                    x.Fecha == filters.Fecha.Value);
+            }
+
+            return reservas.OrderByDescending(x => x.Fecha);
         }
 
         public async Task<Reserva?> GetReservaByIdAsync(long id)
         {
-            return await _reservaRepository.GetReservaByIdAsync(id);
+            return await _unitOfWork.ReservaRepository.GetById(id);
         }
 
         public async Task<string> InsertReserva(Reserva reserva)
         {
-            // 1. Verificar que el usuario exista y esté activo
-            if (!await _reservaRepository.UsuarioActivoExisteAsync(
-                reserva.IdUsuario))
+            var usuario =
+                await _unitOfWork.UsuarioRepository.GetById(
+                    reserva.IdUsuario);
+
+            if (usuario == null || usuario.Activo != true)
             {
                 return "USER_INVALID";
             }
 
-            // 2. Verificar que la cancha exista y esté activa
-            if (!await _reservaRepository.CanchaActivaExisteAsync(
-                reserva.IdCancha))
+            var cancha =
+                await _unitOfWork.CanchaRepository.GetById(
+                    reserva.IdCancha);
+
+            if (cancha == null || cancha.Activa != true)
             {
                 return "COURT_INVALID";
             }
 
-            // 3. Verificar que el horario exista y esté activo
-            if (!await _reservaRepository.HorarioActivoExisteAsync(
-                reserva.IdHorario))
+            var horario =
+                await _unitOfWork.HorarioRepository.GetById(
+                    reserva.IdHorario);
+
+            if (horario == null || horario.Activo != true)
             {
                 return "SCHEDULE_INVALID";
             }
 
-            // 4. Verificar que el estado de reserva exista
-            if (!await _reservaRepository.EstadoReservaExisteAsync(
-                reserva.IdEstado))
+            var estado =
+                await _unitOfWork.EstadoReservaRepository.GetById(
+                    reserva.IdEstado);
+
+            if (estado == null)
             {
                 return "STATE_INVALID";
             }
 
-            // 5. Verificar la capacidad de la cancha
-            var capacidad = await _reservaRepository.GetCapacidadCanchaAsync(
-                reserva.IdCancha);
-
-            if (capacidad == null)
+            if (reserva.Jugadores <= 0)
             {
-                return "COURT_NOT_FOUND";
+                throw new BusinessException(
+                    "Debe existir al menos un jugador.");
             }
 
-            if (reserva.Jugadores > capacidad.Value)
+            if (reserva.Jugadores > cancha.Capacidad)
             {
                 return "CAPACITY_EXCEEDED";
             }
 
-            // 6. Verificar que el horario no esté ocupado
-            if (await _reservaRepository.ExisteReservaEnHorarioAsync(
-                reserva.IdCancha,
-                reserva.IdHorario,
-                reserva.Fecha))
+            var reservas =
+                await _unitOfWork.ReservaRepository.GetAll();
+
+            foreach (var existente in reservas.Where(x =>
+                x.IdCancha == reserva.IdCancha &&
+                x.IdHorario == reserva.IdHorario &&
+                x.Fecha == reserva.Fecha))
             {
-                return "SLOT_OCCUPIED";
+                var estadoExistente =
+                    await _unitOfWork.EstadoReservaRepository
+                        .GetById(existente.IdEstado);
+
+                if (estadoExistente != null &&
+                    !estadoExistente.Nombre.Equals(
+                        "CANCELADA",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return "SLOT_OCCUPIED";
+                }
             }
 
-            // 7. Registrar la reserva y su auditoría
-            await _reservaRepository.InsertReserva(reserva);
+            await _unitOfWork.BeginTransactionAsync();
 
-            return "OK";
+            try
+            {
+                await _unitOfWork.ReservaRepository.Add(reserva);
+
+                // Necesitamos el ID de la reserva para la auditoría.
+                await _unitOfWork.SaveChangesAsync();
+
+                var auditoria = new AuditoriaReserva
+                {
+                    IdReserva = reserva.IdReserva,
+                    Accion = "CREACION_RESERVA",
+                    Detalle = "Reserva creada correctamente."
+                };
+
+                await _unitOfWork.AuditoriaReservaRepository.Add(auditoria);
+
+                await _unitOfWork.CommitAsync();
+
+                return "OK";
+            }
+            catch
+            {
+                await _unitOfWork.RollbackAsync();
+                throw;
+            }
         }
 
         public async Task UpdateReserva(Reserva reserva)
         {
-            await _reservaRepository.UpdateReserva(reserva);
+            await _unitOfWork.BeginTransactionAsync();
+
+            try
+            {
+                _unitOfWork.ReservaRepository.Update(reserva);
+
+                var auditoria = new AuditoriaReserva
+                {
+                    IdReserva = reserva.IdReserva,
+                    Accion = "ACTUALIZACION_RESERVA",
+                    Detalle = "Reserva actualizada correctamente."
+                };
+
+                await _unitOfWork.AuditoriaReservaRepository.Add(auditoria);
+
+                await _unitOfWork.CommitAsync();
+            }
+            catch
+            {
+                await _unitOfWork.RollbackAsync();
+                throw;
+            }
         }
 
         public async Task<string> CancelarReservaAsync(long id)
         {
-            return await _reservaRepository.CancelarReservaAsync(id);
+            var reserva =
+                await _unitOfWork.ReservaRepository.GetById(id);
+
+            if (reserva == null)
+                return "NOT_FOUND";
+
+            var estadoActual =
+                await _unitOfWork.EstadoReservaRepository
+                    .GetById(reserva.IdEstado);
+
+            if (estadoActual == null)
+                return "STATE_NOT_FOUND";
+
+            var nombreActual =
+                estadoActual.Nombre.ToUpperInvariant();
+
+            if (nombreActual == "CANCELADA")
+                return "ALREADY_CANCELLED";
+
+            if (nombreActual == "COMPLETADA")
+                return "CANNOT_CANCEL_COMPLETED";
+
+            var estados =
+                await _unitOfWork.EstadoReservaRepository.GetAll();
+
+            var cancelado = estados.FirstOrDefault(x =>
+                x.Nombre.Equals(
+                    "CANCELADA",
+                    StringComparison.OrdinalIgnoreCase));
+
+            if (cancelado == null)
+                return "CANCEL_STATE_NOT_FOUND";
+
+            await _unitOfWork.BeginTransactionAsync();
+
+            try
+            {
+                reserva.IdEstado = cancelado.IdEstado;
+
+                _unitOfWork.ReservaRepository.Update(reserva);
+
+                await _unitOfWork.AuditoriaReservaRepository.Add(
+                    new AuditoriaReserva
+                    {
+                        IdReserva = reserva.IdReserva,
+                        Accion = "CANCELACION_RESERVA",
+                        Detalle = "La reserva fue cancelada."
+                    });
+
+                await _unitOfWork.CommitAsync();
+
+                return "OK";
+            }
+            catch
+            {
+                await _unitOfWork.RollbackAsync();
+                throw;
+            }
         }
 
         public async Task<IEnumerable<Reserva>> GetReservasPorUsuarioAsync(
             long idUsuario)
         {
-            return await _reservaRepository.GetReservasPorUsuarioAsync(
-                idUsuario);
+            var reservas =
+                await _unitOfWork.ReservaRepository.GetAll();
+
+            return reservas
+                .Where(x => x.IdUsuario == idUsuario)
+                .OrderByDescending(x => x.Fecha);
         }
 
         public async Task<string> ActualizarEstadoReservaAsync(
             long idReserva,
             long idEstado)
         {
-            return await _reservaRepository.ActualizarEstadoReservaAsync(
-                idReserva,
-                idEstado);
+            var reserva =
+                await _unitOfWork.ReservaRepository.GetById(idReserva);
+
+            if (reserva == null)
+                return "NOT_FOUND";
+
+            var estadoActual =
+                await _unitOfWork.EstadoReservaRepository
+                    .GetById(reserva.IdEstado);
+
+            var nuevoEstado =
+                await _unitOfWork.EstadoReservaRepository
+                    .GetById(idEstado);
+
+            if (estadoActual == null || nuevoEstado == null)
+                return "STATE_NOT_FOUND";
+
+            var actual = estadoActual.Nombre.ToUpperInvariant();
+
+            var nuevo = nuevoEstado.Nombre.ToUpperInvariant();
+
+            if (actual == nuevo)
+                return "ALREADY_IN_STATE";
+
+            var permitido =
+                (actual == "PENDIENTE" &&
+                    (nuevo == "CONFIRMADA" || nuevo == "CANCELADA")) ||
+                (actual == "CONFIRMADA" &&
+                    (nuevo == "CANCELADA" || nuevo == "COMPLETADA"));
+
+            if (!permitido)
+                return "INVALID_TRANSITION";
+
+            await _unitOfWork.BeginTransactionAsync();
+
+            try
+            {
+                reserva.IdEstado = idEstado;
+
+                _unitOfWork.ReservaRepository.Update(reserva);
+
+                await _unitOfWork.AuditoriaReservaRepository.Add(
+                    new AuditoriaReserva
+                    {
+                        IdReserva = idReserva,
+                        Accion = "CAMBIO_ESTADO_RESERVA",
+                        Detalle = $"Cambio de estado: {actual} a {nuevo}."
+                    });
+
+                await _unitOfWork.CommitAsync();
+
+                return "OK";
+            }
+            catch
+            {
+                await _unitOfWork.RollbackAsync();
+                throw;
+            }
         }
 
         public async Task<IEnumerable<DisponibilidadDto>> GetDisponibilidadAsync(
             DateOnly fecha)
         {
-            return await _reservaRepository.GetDisponibilidadAsync(fecha);
+            var canchas =
+                await _unitOfWork.CanchaRepository.GetAll();
+
+            var horarios =
+                await _unitOfWork.HorarioRepository.GetAll();
+
+            var reservas =
+                await _unitOfWork.ReservaRepository.GetAll();
+
+            var tipos =
+                await _unitOfWork.TipoCanchaRepository.GetAll();
+
+            var estados =
+                await _unitOfWork.EstadoReservaRepository.GetAll();
+
+            var resultado = new List<DisponibilidadDto>();
+
+            foreach (var cancha in canchas.Where(x => x.Activa == true))
+            {
+                var tipo = tipos.FirstOrDefault(
+                    x => x.IdTipoCancha == cancha.IdTipoCancha);
+
+                foreach (var horario in horarios.Where(x => x.Activo == true))
+                {
+                    var reserva = reservas.FirstOrDefault(r =>
+                        r.IdCancha == cancha.IdCancha &&
+                        r.IdHorario == horario.IdHorario &&
+                        r.Fecha == fecha &&
+                        estados.Any(e =>
+                            e.IdEstado == r.IdEstado &&
+                            !e.Nombre.Equals(
+                                "CANCELADA",
+                                StringComparison.OrdinalIgnoreCase)));
+
+                    if (reserva == null)
+                    {
+                        resultado.Add(new DisponibilidadDto
+                        {
+                            IdCancha = cancha.IdCancha,
+                            NombreCancha = cancha.Nombre,
+                            TipoCancha = tipo?.Nombre ?? string.Empty,
+                            Capacidad = cancha.Capacidad,
+                            Techada = cancha.Techada,
+                            PrecioHora = cancha.PrecioHora,
+                            IdHorario = horario.IdHorario,
+                            HoraInicio = horario.HoraInicio.ToString(),
+                            HoraFin = horario.HoraFin.ToString()
+                        });
+                    }
+                }
+            }
+
+            return resultado;
         }
     }
 }

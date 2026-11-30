@@ -1,67 +1,80 @@
 ﻿using SportBook.Core.Entities;
+using SportBook.Core.Exceptions;
 using SportBook.Core.Interfaces;
 using SportBook.Services.Interfaces;
-using System;
-using System.Collections.Generic;
-using System.Text;
+using System.Net;
 
 namespace SportBook.Services.Services
 {
     public class UsuarioService : IUsuarioService
     {
-        public readonly IBaseRepository<Usuario> _usuarioRepository;
-        public readonly IUsuarioRepository _repository;
+        public readonly IUnitOfWork _unitOfWork;
 
-        public UsuarioService(
-            IBaseRepository<Usuario> usuarioRepository,
-            IUsuarioRepository repository)
+        public UsuarioService(IUnitOfWork unitOfWork)
         {
-            _usuarioRepository = usuarioRepository;
-            _repository = repository;
+            _unitOfWork = unitOfWork;
         }
 
         public async Task<IEnumerable<Usuario>> GetAllUsuariosAsync()
         {
-            return await _repository.GetAllUsuariosAsync();
+            return await _unitOfWork.UsuarioRepository.GetAll();
         }
 
         public async Task<Usuario?> GetUsuarioByIdAsync(long id)
         {
-            return await _repository.GetUsuarioByIdAsync(id);
+            return await _unitOfWork.UsuarioRepository.GetById(id);
         }
 
         public async Task<string> InsertUsuario(Usuario usuario)
         {
-            // Verificar que el correo no esté registrado
-            if (await _repository.ExisteEmailAsync(usuario.Email))
+            var usuarios =
+                await _unitOfWork.UsuarioRepository.GetAll();
+
+            if (usuarios.Any(x =>
+                x.Email.Equals(
+                    usuario.Email,
+                    StringComparison.OrdinalIgnoreCase)))
             {
-                return "EMAIL_EXISTS";
+                throw new BusinessException(
+                    "El correo ya está registrado.",
+                    HttpStatusCode.Conflict);
             }
 
-            // Verificar que el rol exista
-            if (!await _repository.RolExisteAsync(usuario.IdRol))
+            var rol = await _unitOfWork.RolRepository
+                .GetById(usuario.IdRol);
+
+            if (rol == null)
             {
-                return "ROLE_INVALID";
+                throw new BusinessException(
+                    "El rol indicado no existe.");
             }
 
-            await _usuarioRepository.Add(usuario);
+            await _unitOfWork.UsuarioRepository.Add(usuario);
+
+            await _unitOfWork.SaveChangesAsync();
 
             return "OK";
         }
 
         public async Task<string> UpdateUsuario(Usuario usuario)
         {
-            // Verificar si el correo pertenece a otro usuario
-            var usuarioEmail =
-                await _repository.GetUsuarioByEmailAsync(usuario.Email);
+            var usuarios =
+                await _unitOfWork.UsuarioRepository.GetAll();
 
-            if (usuarioEmail != null &&
-                usuarioEmail.IdUsuario != usuario.IdUsuario)
+            if (usuarios.Any(x =>
+                x.IdUsuario != usuario.IdUsuario &&
+                x.Email.Equals(
+                    usuario.Email,
+                    StringComparison.OrdinalIgnoreCase)))
             {
-                return "EMAIL_EXISTS";
+                throw new BusinessException(
+                    "El correo ya está registrado.",
+                    HttpStatusCode.Conflict);
             }
 
-            await _usuarioRepository.Update(usuario);
+            _unitOfWork.UsuarioRepository.Update(usuario);
+
+            await _unitOfWork.SaveChangesAsync();
 
             return "OK";
         }
@@ -71,21 +84,29 @@ namespace SportBook.Services.Services
             long idRol)
         {
             var usuario =
-                await _repository.GetUsuarioByIdAsync(id);
+                await _unitOfWork.UsuarioRepository.GetById(id);
 
             if (usuario == null)
             {
-                return "USER_NOT_FOUND";
+                throw new BusinessException(
+                    "Usuario no encontrado.",
+                    HttpStatusCode.NotFound);
             }
 
-            if (!await _repository.RolExisteAsync(idRol))
+            var rol =
+                await _unitOfWork.RolRepository.GetById(idRol);
+
+            if (rol == null)
             {
-                return "ROLE_INVALID";
+                throw new BusinessException(
+                    "El rol indicado no existe.");
             }
 
             usuario.IdRol = idRol;
 
-            await _usuarioRepository.Update(usuario);
+            _unitOfWork.UsuarioRepository.Update(usuario);
+
+            await _unitOfWork.SaveChangesAsync();
 
             return "OK";
         }

@@ -13,6 +13,7 @@ namespace SportBook.Infrastructure.Data.Configurations
     {
         public void Configure(EntityTypeBuilder<Horario> entity)
         {
+            entity.Ignore(e => e.Id);
             entity.HasKey(e => e.IdHorario).HasName("PRIMARY");
 
             entity.ToTable("horario");

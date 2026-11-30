@@ -4,9 +4,13 @@ using Microsoft.AspNetCore.Mvc;
 using SportBook.Api.Response;
 using SportBook.Core.DTOs;
 using SportBook.Core.Entities;
+using SportBook.Core.Exceptions;
 using SportBook.Services.Interfaces;
+using SportBook.Services.Validators;
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 
 namespace SportBook.Api.Controllers
@@ -17,13 +21,19 @@ namespace SportBook.Api.Controllers
     {
         private readonly ICanchaService _canchaService;
         private readonly IMapper _mapper;
+        private readonly CanchaDtoValidator _canchaValidator;
+        private readonly ILogger<CanchasController> _logger;
 
         public CanchasController(
             ICanchaService canchaService,
-            IMapper mapper)
+            IMapper mapper,
+            CanchaDtoValidator canchaValidator,
+            ILogger<CanchasController> logger)
         {
             _canchaService = canchaService;
             _mapper = mapper;
+            _canchaValidator = canchaValidator;
+            _logger = logger;
         }
 
         // CONSULTAR TODAS LAS CANCHAS
@@ -41,11 +51,17 @@ namespace SportBook.Api.Controllers
                 return Ok(
                     new ApiResponse<IEnumerable<CanchaDto>>(canchasDto));
             }
-            catch (Exception)
+            catch (BusinessException)
             {
-                return StatusCode(500,
-                    new ApiResponse<string>(
-                        "Error al consultar las canchas."));
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error al consultar las canchas.");
+
+                throw new Exception(
+                    "Error inesperado al consultar las canchas.", ex);
             }
         }
 
@@ -54,9 +70,11 @@ namespace SportBook.Api.Controllers
         public async Task<ActionResult> GetCanchaById(long id)
         {
             if (id <= 0)
-                return BadRequest(
-                    new ApiResponse<string>(
-                        "El ID debe ser mayor que cero."));
+            {
+                throw new BusinessException(
+                    "El ID debe ser mayor que cero.",
+                    HttpStatusCode.BadRequest);
+            }
 
             try
             {
@@ -65,20 +83,28 @@ namespace SportBook.Api.Controllers
 
                 if (cancha == null)
                 {
-                    return NotFound(
-                        new ApiResponse<string>(
-                            "Cancha no encontrada."));
+                    throw new BusinessException(
+                        "Cancha no encontrada.",
+                        HttpStatusCode.NotFound);
                 }
 
-                var canchaDto = _mapper.Map<CanchaDto>(cancha);
+                var canchaDto =
+                    _mapper.Map<CanchaDto>(cancha);
 
-                return Ok(new ApiResponse<CanchaDto>(canchaDto));
+                return Ok(
+                    new ApiResponse<CanchaDto>(canchaDto));
             }
-            catch (Exception)
+            catch (BusinessException)
             {
-                return StatusCode(500,
-                    new ApiResponse<string>(
-                        "Error al consultar la cancha."));
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error al consultar la cancha {Id}.", id);
+
+                throw new Exception(
+                    "Error inesperado al consultar la cancha.", ex);
             }
         }
 
@@ -87,20 +113,26 @@ namespace SportBook.Api.Controllers
         public async Task<ActionResult> InsertCancha(
             [FromBody] CanchaDto canchaDto)
         {
-            if (string.IsNullOrWhiteSpace(canchaDto.Nombre) ||
-                canchaDto.Nombre.Length > 60 ||
-                canchaDto.Capacidad <= 0 ||
-                canchaDto.PrecioHora <= 0 ||
-                canchaDto.IdTipoCancha <= 0)
+            // Validar el DTO
+            var validationResult =
+                await _canchaValidator.ValidateAsync(canchaDto);
+
+            if (!validationResult.IsValid)
             {
-                return BadRequest(
-                    new ApiResponse<string>(
-                        "Los datos de la cancha no son válidos."));
+                throw new BusinessException(
+                    message: "Error de validación",
+                    statusCode: HttpStatusCode.BadRequest,
+                    details: validationResult.Errors.Select(e => new
+                    {
+                        field = e.PropertyName,
+                        error = e.ErrorMessage
+                    }));
             }
 
             try
             {
-                var cancha = _mapper.Map<Cancha>(canchaDto);
+                var cancha =
+                    _mapper.Map<Cancha>(canchaDto);
 
                 cancha.IdCancha = 0;
                 cancha.Activa = true;
@@ -110,23 +142,30 @@ namespace SportBook.Api.Controllers
 
                 if (!resultado)
                 {
-                    return BadRequest(
-                        new ApiResponse<string>(
-                            "El tipo de cancha no existe."));
+                    throw new BusinessException(
+                        "El tipo de cancha no existe.",
+                        HttpStatusCode.BadRequest);
                 }
 
-                var respuesta = _mapper.Map<CanchaDto>(cancha);
+                var respuesta =
+                    _mapper.Map<CanchaDto>(cancha);
 
                 return CreatedAtAction(
                     nameof(GetCanchaById),
                     new { id = cancha.IdCancha },
                     new ApiResponse<CanchaDto>(respuesta));
             }
-            catch (Exception)
+            catch (BusinessException)
             {
-                return StatusCode(500,
-                    new ApiResponse<string>(
-                        "Error al registrar la cancha."));
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error al registrar la cancha.");
+
+                throw new Exception(
+                    "Error inesperado al registrar la cancha.", ex);
             }
         }
 
@@ -136,18 +175,35 @@ namespace SportBook.Api.Controllers
             long id,
             [FromBody] CanchaDto canchaDto)
         {
-            if (id <= 0 ||
-                (canchaDto.IdCancha != 0 &&
-                 canchaDto.IdCancha != id) ||
-                string.IsNullOrWhiteSpace(canchaDto.Nombre) ||
-                canchaDto.Nombre.Length > 60 ||
-                canchaDto.Capacidad <= 0 ||
-                canchaDto.PrecioHora <= 0 ||
-                canchaDto.IdTipoCancha <= 0)
+            if (id <= 0)
             {
-                return BadRequest(
-                    new ApiResponse<string>(
-                        "Los datos de la cancha no son válidos."));
+                throw new BusinessException(
+                    "El ID debe ser mayor que cero.",
+                    HttpStatusCode.BadRequest);
+            }
+
+            if (canchaDto.IdCancha != 0 &&
+                canchaDto.IdCancha != id)
+            {
+                throw new BusinessException(
+                    "El ID de la cancha no coincide.",
+                    HttpStatusCode.BadRequest);
+            }
+
+            // Validar el DTO
+            var validationResult =
+                await _canchaValidator.ValidateAsync(canchaDto);
+
+            if (!validationResult.IsValid)
+            {
+                throw new BusinessException(
+                    message: "Error de validación",
+                    statusCode: HttpStatusCode.BadRequest,
+                    details: validationResult.Errors.Select(e => new
+                    {
+                        field = e.PropertyName,
+                        error = e.ErrorMessage
+                    }));
             }
 
             try
@@ -157,12 +213,13 @@ namespace SportBook.Api.Controllers
 
                 if (cancha == null)
                 {
-                    return NotFound(
-                        new ApiResponse<string>(
-                            "Cancha no encontrada."));
+                    throw new BusinessException(
+                        "Cancha no encontrada.",
+                        HttpStatusCode.NotFound);
                 }
 
                 _mapper.Map(canchaDto, cancha);
+
                 cancha.IdCancha = id;
 
                 var resultado =
@@ -170,19 +227,28 @@ namespace SportBook.Api.Controllers
 
                 if (!resultado)
                 {
-                    return BadRequest(
-                        new ApiResponse<string>(
-                            "El tipo de cancha no existe."));
+                    throw new BusinessException(
+                        "El tipo de cancha no existe.",
+                        HttpStatusCode.BadRequest);
                 }
 
-                return Ok(new ApiResponse<CanchaDto>(
-                    _mapper.Map<CanchaDto>(cancha)));
+                var respuesta =
+                    _mapper.Map<CanchaDto>(cancha);
+
+                return Ok(
+                    new ApiResponse<CanchaDto>(respuesta));
             }
-            catch (Exception)
+            catch (BusinessException)
             {
-                return StatusCode(500,
-                    new ApiResponse<string>(
-                        "Error al actualizar la cancha."));
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error al actualizar la cancha {Id}.", id);
+
+                throw new Exception(
+                    "Error inesperado al actualizar la cancha.", ex);
             }
         }
 
@@ -194,9 +260,9 @@ namespace SportBook.Api.Controllers
         {
             if (id <= 0)
             {
-                return BadRequest(
-                    new ApiResponse<string>(
-                        "El ID debe ser mayor que cero."));
+                throw new BusinessException(
+                    "El ID debe ser mayor que cero.",
+                    HttpStatusCode.BadRequest);
             }
 
             try
@@ -206,25 +272,39 @@ namespace SportBook.Api.Controllers
 
                 if (cancha == null)
                 {
-                    return NotFound(
-                        new ApiResponse<string>(
-                            "Cancha no encontrada."));
+                    throw new BusinessException(
+                        "Cancha no encontrada.",
+                        HttpStatusCode.NotFound);
                 }
 
                 cancha.Activa = dto.Activa;
 
-                await _canchaService.UpdateCancha(cancha);
+                var resultado =
+                    await _canchaService.UpdateCancha(cancha);
 
-                return Ok(new ApiResponse<string>(
-                    dto.Activa
-                        ? "Cancha activada correctamente."
-                        : "Cancha desactivada correctamente."));
-            }
-            catch (Exception)
-            {
-                return StatusCode(500,
+                if (!resultado)
+                {
+                    throw new BusinessException(
+                        "No se pudo actualizar la cancha.");
+                }
+
+                return Ok(
                     new ApiResponse<string>(
-                        "Error al cambiar el estado de la cancha."));
+                        dto.Activa
+                            ? "Cancha activada correctamente."
+                            : "Cancha desactivada correctamente."));
+            }
+            catch (BusinessException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error al cambiar el estado de la cancha {Id}.", id);
+
+                throw new Exception(
+                    "Error inesperado al cambiar el estado.", ex);
             }
         }
 
@@ -234,9 +314,9 @@ namespace SportBook.Api.Controllers
         {
             if (id <= 0)
             {
-                return BadRequest(
-                    new ApiResponse<string>(
-                        "El ID debe ser mayor que cero."));
+                throw new BusinessException(
+                    "El ID debe ser mayor que cero.",
+                    HttpStatusCode.BadRequest);
             }
 
             try
@@ -246,21 +326,28 @@ namespace SportBook.Api.Controllers
 
                 if (cancha == null)
                 {
-                    return NotFound(
-                        new ApiResponse<string>(
-                            "Cancha no encontrada."));
+                    throw new BusinessException(
+                        "Cancha no encontrada.",
+                        HttpStatusCode.NotFound);
                 }
 
                 await _canchaService.DeleteCancha(id);
 
-                return Ok(new ApiResponse<string>(
-                    "Cancha eliminada correctamente."));
-            }
-            catch (Exception)
-            {
-                return StatusCode(500,
+                return Ok(
                     new ApiResponse<string>(
-                        "Error al eliminar la cancha."));
+                        "Cancha eliminada correctamente."));
+            }
+            catch (BusinessException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Error al eliminar la cancha {Id}.", id);
+
+                throw new Exception(
+                    "Error inesperado al eliminar la cancha.", ex);
             }
         }
     }

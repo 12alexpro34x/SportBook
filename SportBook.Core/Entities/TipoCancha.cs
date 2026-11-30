@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace SportBook.Core.Entities;
 
-public partial class TipoCancha
+public partial class TipoCancha : BaseEntity
 {
     public long IdTipoCancha { get; set; }
 

@@ -5,9 +5,13 @@ using Microsoft.AspNetCore.Mvc;
 using SportBook.Api.Response;
 using SportBook.Core.DTOs;
 using SportBook.Core.Entities;
+using SportBook.Core.Exceptions;
 using SportBook.Services.Interfaces;
+using SportBook.Services.Validators;
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 
 namespace SportBook.Api.Controllers
@@ -19,16 +23,30 @@ namespace SportBook.Api.Controllers
         private readonly IUsuarioService _usuarioService;
         private readonly IMapper _mapper;
         private readonly ILogger<UsuariosController> _logger;
+
         private readonly PasswordHasher<Usuario> _passwordHasher = new();
+
+        private readonly CrearUsuarioAdminDtoValidator _crearValidator;
+
+        private readonly ActualizarUsuarioDtoValidator _actualizarValidator;
+
+        private readonly CambiarRolUsuarioDtoValidator _cambiarRolValidator;
 
         public UsuariosController(
             IUsuarioService usuarioService,
             IMapper mapper,
-            ILogger<UsuariosController> logger)
+            ILogger<UsuariosController> logger,
+            CrearUsuarioAdminDtoValidator crearValidator,
+            ActualizarUsuarioDtoValidator actualizarValidator,
+            CambiarRolUsuarioDtoValidator cambiarRolValidator)
         {
             _usuarioService = usuarioService;
             _mapper = mapper;
             _logger = logger;
+
+            _crearValidator = crearValidator;
+            _actualizarValidator = actualizarValidator;
+            _cambiarRolValidator = cambiarRolValidator;
         }
 
         // CONSULTAR TODOS LOS USUARIOS
@@ -46,14 +64,17 @@ namespace SportBook.Api.Controllers
                 return Ok(
                     new ApiResponse<IEnumerable<UsuarioDto>>(usuariosDto));
             }
+            catch (BusinessException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex,
                     "Error al consultar los usuarios.");
 
-                return StatusCode(500,
-                    new ApiResponse<string>(
-                        "Error al consultar los usuarios."));
+                throw new Exception(
+                    "Error inesperado al consultar los usuarios.", ex);
             }
         }
 
@@ -63,9 +84,9 @@ namespace SportBook.Api.Controllers
         {
             if (id <= 0)
             {
-                return BadRequest(
-                    new ApiResponse<string>(
-                        "El ID debe ser mayor que cero."));
+                throw new BusinessException(
+                    "El ID debe ser mayor que cero.",
+                    HttpStatusCode.BadRequest);
             }
 
             try
@@ -75,23 +96,28 @@ namespace SportBook.Api.Controllers
 
                 if (usuario == null)
                 {
-                    return NotFound(
-                        new ApiResponse<string>(
-                            "Usuario no encontrado."));
+                    throw new BusinessException(
+                        "Usuario no encontrado.",
+                        HttpStatusCode.NotFound);
                 }
 
-                var usuarioDto = _mapper.Map<UsuarioDto>(usuario);
+                var usuarioDto =
+                    _mapper.Map<UsuarioDto>(usuario);
 
-                return Ok(new ApiResponse<UsuarioDto>(usuarioDto));
+                return Ok(
+                    new ApiResponse<UsuarioDto>(usuarioDto));
+            }
+            catch (BusinessException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex,
                     "Error al consultar el usuario {Id}.", id);
 
-                return StatusCode(500,
-                    new ApiResponse<string>(
-                        "Error al consultar el usuario."));
+                throw new Exception(
+                    "Error inesperado al consultar el usuario.", ex);
             }
         }
 
@@ -100,22 +126,20 @@ namespace SportBook.Api.Controllers
         public async Task<ActionResult> InsertUsuario(
             [FromBody] CrearUsuarioAdminDto dto)
         {
-            if (string.IsNullOrWhiteSpace(dto.Nombre) ||
-                dto.Nombre.Length > 50 ||
-                string.IsNullOrWhiteSpace(dto.Apellido) ||
-                dto.Apellido.Length > 50 ||
-                string.IsNullOrWhiteSpace(dto.Email) ||
-                dto.Email.Length > 100 ||
-                string.IsNullOrWhiteSpace(dto.Password) ||
-                dto.Password.Length < 8 ||
-                dto.Password.Length > 100 ||
-                dto.IdRol <= 0 ||
-                !new System.ComponentModel.DataAnnotations
-                    .EmailAddressAttribute().IsValid(dto.Email))
+            // Validar el DTO
+            var validationResult =
+                await _crearValidator.ValidateAsync(dto);
+
+            if (!validationResult.IsValid)
             {
-                return BadRequest(
-                    new ApiResponse<string>(
-                        "Los datos del usuario no son válidos."));
+                throw new BusinessException(
+                    message: "Error de validación",
+                    statusCode: HttpStatusCode.BadRequest,
+                    details: validationResult.Errors.Select(e => new
+                    {
+                        field = e.PropertyName,
+                        error = e.ErrorMessage
+                    }));
             }
 
             try
@@ -131,39 +155,44 @@ namespace SportBook.Api.Controllers
                 };
 
                 // Encriptar la contraseña
-                usuario.Password = _passwordHasher.HashPassword(
-                    usuario, dto.Password);
+                usuario.Password =
+                    _passwordHasher.HashPassword(usuario, dto.Password);
 
                 var resultado =
                     await _usuarioService.InsertUsuario(usuario);
 
                 if (resultado == "EMAIL_EXISTS")
                 {
-                    return Conflict(
-                        new ApiResponse<string>(
-                            "El correo ya está registrado."));
+                    throw new BusinessException(
+                        "El correo ya está registrado.",
+                        HttpStatusCode.Conflict);
                 }
 
                 if (resultado == "ROLE_INVALID")
                 {
-                    return BadRequest(
-                        new ApiResponse<string>(
-                            "El rol indicado no existe."));
+                    throw new BusinessException(
+                        "El rol indicado no existe.",
+                        HttpStatusCode.BadRequest);
                 }
 
-                var respuesta = _mapper.Map<UsuarioDto>(usuario);
+                var respuesta =
+                    _mapper.Map<UsuarioDto>(usuario);
 
-                return StatusCode(201,
+                return StatusCode(
+                    201,
                     new ApiResponse<UsuarioDto>(respuesta));
+            }
+            catch (BusinessException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex,
                     "Error al registrar el usuario.");
 
-                return StatusCode(500,
-                    new ApiResponse<string>(
-                        "Error al registrar el usuario."));
+                throw new Exception(
+                    "Error inesperado al registrar el usuario.", ex);
             }
         }
 
@@ -173,19 +202,27 @@ namespace SportBook.Api.Controllers
             long id,
             [FromBody] ActualizarUsuarioDto dto)
         {
-            if (id <= 0 ||
-                string.IsNullOrWhiteSpace(dto.Nombre) ||
-                dto.Nombre.Length > 50 ||
-                string.IsNullOrWhiteSpace(dto.Apellido) ||
-                dto.Apellido.Length > 50 ||
-                string.IsNullOrWhiteSpace(dto.Email) ||
-                dto.Email.Length > 100 ||
-                !new System.ComponentModel.DataAnnotations
-                    .EmailAddressAttribute().IsValid(dto.Email))
+            if (id <= 0)
             {
-                return BadRequest(
-                    new ApiResponse<string>(
-                        "Los datos del usuario no son válidos."));
+                throw new BusinessException(
+                    "El ID debe ser mayor que cero.",
+                    HttpStatusCode.BadRequest);
+            }
+
+            // Validar el DTO
+            var validationResult =
+                await _actualizarValidator.ValidateAsync(dto);
+
+            if (!validationResult.IsValid)
+            {
+                throw new BusinessException(
+                    message: "Error de validación",
+                    statusCode: HttpStatusCode.BadRequest,
+                    details: validationResult.Errors.Select(e => new
+                    {
+                        field = e.PropertyName,
+                        error = e.ErrorMessage
+                    }));
             }
 
             try
@@ -195,9 +232,9 @@ namespace SportBook.Api.Controllers
 
                 if (usuario == null)
                 {
-                    return NotFound(
-                        new ApiResponse<string>(
-                            "Usuario no encontrado."));
+                    throw new BusinessException(
+                        "Usuario no encontrado.",
+                        HttpStatusCode.NotFound);
                 }
 
                 usuario.Nombre = dto.Nombre.Trim();
@@ -211,22 +248,28 @@ namespace SportBook.Api.Controllers
 
                 if (resultado == "EMAIL_EXISTS")
                 {
-                    return Conflict(
-                        new ApiResponse<string>(
-                            "El correo ya está registrado."));
+                    throw new BusinessException(
+                        "El correo ya está registrado.",
+                        HttpStatusCode.Conflict);
                 }
 
-                return Ok(new ApiResponse<UsuarioDto>(
-                    _mapper.Map<UsuarioDto>(usuario)));
+                var respuesta =
+                    _mapper.Map<UsuarioDto>(usuario);
+
+                return Ok(
+                    new ApiResponse<UsuarioDto>(respuesta));
+            }
+            catch (BusinessException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex,
                     "Error al actualizar el usuario {Id}.", id);
 
-                return StatusCode(500,
-                    new ApiResponse<string>(
-                        "Error al actualizar el usuario."));
+                throw new Exception(
+                    "Error inesperado al actualizar el usuario.", ex);
             }
         }
 
@@ -236,47 +279,70 @@ namespace SportBook.Api.Controllers
             long id,
             [FromBody] CambiarRolUsuarioDto dto)
         {
-            if (id <= 0 || dto.IdRol <= 0)
+            if (id <= 0)
             {
-                return BadRequest(
-                    new ApiResponse<string>(
-                        "Los identificadores no son válidos."));
+                throw new BusinessException(
+                    "El ID debe ser mayor que cero.",
+                    HttpStatusCode.BadRequest);
+            }
+
+            // Validar el DTO
+            var validationResult =
+                await _cambiarRolValidator.ValidateAsync(dto);
+
+            if (!validationResult.IsValid)
+            {
+                throw new BusinessException(
+                    message: "Error de validación",
+                    statusCode: HttpStatusCode.BadRequest,
+                    details: validationResult.Errors.Select(e => new
+                    {
+                        field = e.PropertyName,
+                        error = e.ErrorMessage
+                    }));
             }
 
             try
             {
                 var resultado =
                     await _usuarioService.CambiarRolUsuarioAsync(
-                        id, dto.IdRol);
+                        id,
+                        dto.IdRol);
 
                 if (resultado == "USER_NOT_FOUND")
                 {
-                    return NotFound(
-                        new ApiResponse<string>(
-                            "Usuario no encontrado."));
+                    throw new BusinessException(
+                        "Usuario no encontrado.",
+                        HttpStatusCode.NotFound);
                 }
 
                 if (resultado == "ROLE_INVALID")
                 {
-                    return BadRequest(
-                        new ApiResponse<string>(
-                            "El rol indicado no existe."));
+                    throw new BusinessException(
+                        "El rol indicado no existe.",
+                        HttpStatusCode.BadRequest);
                 }
 
                 var usuario =
                     await _usuarioService.GetUsuarioByIdAsync(id);
 
-                return Ok(new ApiResponse<UsuarioDto>(
-                    _mapper.Map<UsuarioDto>(usuario)));
+                var respuesta =
+                    _mapper.Map<UsuarioDto>(usuario);
+
+                return Ok(
+                    new ApiResponse<UsuarioDto>(respuesta));
+            }
+            catch (BusinessException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex,
                     "Error al cambiar el rol del usuario {Id}.", id);
 
-                return StatusCode(500,
-                    new ApiResponse<string>(
-                        "Error al cambiar el rol."));
+                throw new Exception(
+                    "Error inesperado al cambiar el rol.", ex);
             }
         }
     }

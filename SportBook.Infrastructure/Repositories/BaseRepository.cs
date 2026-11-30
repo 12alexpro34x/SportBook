@@ -12,8 +12,9 @@ namespace SportBook.Infrastructure.Repositories
     public class BaseRepository<T> : IBaseRepository<T>
         where T : BaseEntity
     {
-        private readonly SportBookDbContext _context; //Base de datos
-        private readonly DbSet<T> _entities; //Tablas
+        private readonly SportBookDbContext _context;
+
+        protected readonly DbSet<T> _entities;
 
         public BaseRepository(SportBookDbContext context)
         {
@@ -26,28 +27,25 @@ namespace SportBook.Infrastructure.Repositories
             return await _entities.ToListAsync();
         }
 
-        public async Task<T> GetById(long id)
+        public async Task<T?> GetById(long id)
         {
             return await _entities.FindAsync(id);
         }
 
         public async Task Add(T entity)
         {
-            _entities.Add(entity); //Insert
-            await _context.SaveChangesAsync(); //Commit
+            _entities.Add(entity);
         }
 
-        public async Task Update(T entity)
+        public void Update(T entity)
         {
             _entities.Update(entity);
-            await _context.SaveChangesAsync(); //Commit
         }
 
-        public async Task Delete(long id)
+         public async Task Delete(long id)
         {
             T entity = await GetById(id);
             _entities.Remove(entity);
-            await _context.SaveChangesAsync(); //Commit
         }
     }
 }
